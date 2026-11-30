@@ -2,7 +2,7 @@
 
 Static single-page trainer for reaction speed, focus and memory, thirteen tests. English only, no build step, no backend, no network requests beyond its own files. Works offline after the first load.
 
-Copied from `github.com/nickburser122/reaction-time-lite`. Not deployed yet; there is no public URL.
+Copied from `github.com/nickburser122/reaction-time-lite`. Deployed at https://reaction-time-lite.vercel.app.
 
 ## Version 4
 
