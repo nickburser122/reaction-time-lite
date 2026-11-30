@@ -1,4 +1,4 @@
-const CACHE = 'reaction-time-v1';
+const CACHE = 'reaction-time-v2';
 const ASSETS = [
   'index.html',
   'css/style.css',

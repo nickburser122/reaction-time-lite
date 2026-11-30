@@ -2,6 +2,9 @@
   'use strict';
 
   const KEY = 'reaction-time.v1';
+  const NOISE = 'reaction-time.noise';
+  let noisy = false;
+  try { noisy = localStorage.getItem(NOISE) === '1'; } catch (e) {}
   const view = document.getElementById('view');
   const navEl = document.getElementById('nav');
   let current = null;
@@ -63,10 +66,10 @@
     merge(src) {
       const d = this.all();
       let added = 0;
-      for (const t of TESTS) {
-        const cur = clean(d[t.id]);
+      for (const id of IDS) {
+        const cur = clean(d[id]);
         const seen = new Set(cur.map(r => r.t + ':' + r.s));
-        const fresh = clean(src[t.id]).filter(r => {
+        const fresh = clean(src[id]).filter(r => {
           const k = r.t + ':' + r.s;
           return !seen.has(k) && seen.add(k);
         });
@@ -74,7 +77,7 @@
         const next = cur.concat(fresh).sort((a, b) => a.t - b.t).slice(-200);
         const kept = next.filter(r => fresh.includes(r)).length;
         if (!kept) continue;
-        d[t.id] = next;
+        d[id] = next;
         added += kept;
       }
       if (!added) return 0;
@@ -451,7 +454,7 @@
     arm();
   }
 
-  function sequence(stage, sc, done) {
+  function sequence(stage, sc, done, noise) {
     const seq = [];
     let pos = 0;
     let open = false;
@@ -469,6 +472,7 @@
       pos = 0;
       count.textContent = `Length ${seq.length}`;
       await sc.wait(650);
+      if (noise) flicker(cells, sc, 1, seq.length * 570 - 200);
       for (const i of seq) {
         cells[i].classList.add('lit');
         await sc.wait(400);
@@ -507,7 +511,7 @@
     round();
   }
 
-  function digits(stage, sc, done) {
+  function digits(stage, sc, done, noise) {
     let n = 3;
     const field = h('div', { class: 'field plain' });
     stage.replaceChildren(field);
@@ -525,7 +529,15 @@
         h('div', { class: 'bar', style: `animation-duration:${ms}ms` }),
         h('div', { class: 'label corner', text: `${n} digits` })
       );
-      sc.after(ms, () => {
+      const stop = noise && storm(field, sc);
+      sc.after(ms, async () => {
+        if (stop) {
+          field.firstChild.textContent = '';
+          field.classList.add('loud');
+          await sc.wait(2600);
+          stop();
+          field.classList.remove('loud');
+        }
         const input = h('input', { class: 'entry', type: 'text', inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', maxlength: String(n + 6), 'aria-label': 'Number' });
         const form = h('form', {
           class: 'entryform',
@@ -544,7 +556,7 @@
     round();
   }
 
-  function grid(stage, sc, done) {
+  function grid(stage, sc, done, noise) {
     let level = 1;
     let lives = 3;
     let cleared = 0;
@@ -571,8 +583,10 @@
       board.replaceChildren(...cells);
       sc.after(500, () => {
         cells.forEach((c, i) => { if (targets.has(i)) c.classList.add('lit'); });
+        if (noise) flicker(cells, sc, Math.ceil(tiles / 3), 1900 + tiles * 60);
         sc.after(1100 + tiles * 60, () => {
           cells.forEach(c => c.classList.remove('lit'));
+          if (noise) return sc.after(900, () => { open = true; board.classList.remove('locked'); });
           open = true;
           board.classList.remove('locked');
         });
@@ -662,18 +676,248 @@
     round();
   }
 
+  function storm(field, sc) {
+    const layer = h('div', { class: 'storm', 'aria-hidden': 'true' });
+    let on = true;
+    const tick = () => {
+      if (!on) return;
+      const s = h('span', {
+        text: String(Math.floor(Math.random() * 10 ** (1 + Math.floor(Math.random() * 4)))),
+        style: `left:${rand(2, 84).toFixed(1)}%;top:${rand(10, 82).toFixed(1)}%;font-size:${rand(1.2, 3.6).toFixed(2)}rem;--r:${Math.round(rand(-16, 16))}deg`
+      });
+      layer.append(s);
+      sc.after(750, () => s.remove());
+      sc.after(rand(70, 170), tick);
+    };
+    field.append(layer);
+    tick();
+    return () => { on = false; layer.remove(); };
+  }
+
+  function flicker(cells, sc, k, ms) {
+    const end = performance.now() + ms;
+    const tick = () => {
+      if (performance.now() > end) return;
+      for (let j = 0; j < k; j++) {
+        const c = cells[Math.floor(Math.random() * cells.length)];
+        c.classList.add('decoy');
+        sc.after(160, () => c.classList.remove('decoy'));
+      }
+      sc.after(rand(120, 260), tick);
+    };
+    tick();
+  }
+
+  function flanker(stage, sc, done) {
+    const TOTAL = 20;
+    const plan = shuffle(Array.from({ length: TOTAL }, (_, i) => ({ right: i % 2 === 0, same: i % 5 < 2 })));
+    const mark = h('div', { class: 'mark' });
+    const arrows = Array.from({ length: 5 }, () => h('i'));
+    const row = h('div', { class: 'flank', hidden: true }, arrows);
+    const count = h('div', { class: 'label corner' });
+    const field = h('div', { class: 'field plain' }, mark, row, count,
+      h('div', { class: 'label side l', text: '← Left' }),
+      h('div', { class: 'label side r', text: 'Right →' }));
+    stage.replaceChildren(field);
+
+    const paint = (kind, i) => {
+      const on = kind === 'cue';
+      if (on) arrows.forEach((a, j) => a.classList.toggle('l', (j === 2 || plan[i].same) !== plan[i].right));
+      else mark.dataset.kind = kind;
+      row.hidden = !on;
+      mark.hidden = on;
+    };
+    const press = series(sc, TOTAL, i => plan[i].right, paint, count, log => {
+      const r = tally(log);
+      if (r.mean == null) return done(null, r.text);
+      const of = same => log.filter((v, i) => v != null && plan[i].same === same);
+      const gap = Math.round(avg(of(false)) - avg(of(true)));
+      done(r.mean, `${r.text} · interference ${gap < 0 ? '−' : '+'}${Math.abs(gap)} ms`);
+    });
+    sc.on(field, 'pointerdown', e => {
+      e.preventDefault();
+      const b = field.getBoundingClientRect();
+      press(e.clientX > b.left + b.width / 2);
+    });
+    sc.on(document, 'keydown', e => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      if (!e.repeat) press(e.key === 'ArrowRight');
+    });
+  }
+
+  function track(stage, sc, done, noise) {
+    const S = 46;
+    let level = 1;
+    let dots = [];
+    let need = 0;
+    let found = 0;
+    let open = false;
+    let moving = false;
+    let last = 0;
+    let w = 0;
+    let ht = 0;
+    const count = h('div', { class: 'label corner' });
+    const arena = h('div', { class: 'field plain mot locked' }, count);
+    stage.replaceChildren(arena);
+
+    const draw = d => { d.el.style.transform = `translate3d(${d.x.toFixed(1)}px,${d.y.toFixed(1)}px,0)`; };
+    const step = () => {
+      if (!moving) return;
+      const now = performance.now();
+      const dt = Math.min(now - last, 50) / 1000;
+      last = now;
+      for (const d of dots) {
+        if (Math.random() < dt * 1.5) d.turn = rand(-1.6, 1.6);
+        const c = Math.cos(d.turn * dt);
+        const s = Math.sin(d.turn * dt);
+        [d.vx, d.vy] = [d.vx * c - d.vy * s, d.vx * s + d.vy * c];
+        d.x += d.vx * dt;
+        d.y += d.vy * dt;
+        if (d.x < 0 || d.x > w) { d.vx = -d.vx; d.x = Math.max(0, Math.min(w, d.x)); }
+        if (d.y < 0 || d.y > ht) { d.vy = -d.vy; d.y = Math.max(0, Math.min(ht, d.y)); }
+        draw(d);
+      }
+      sc.frame(step);
+    };
+    const round = () => {
+      const total = level < 4 ? 8 : 10;
+      const speed = (90 + level * 14) * Math.min(1.25, Math.max(.7, arena.clientWidth / 600));
+      const spots = [];
+      w = Math.max(0, arena.clientWidth - S);
+      ht = Math.max(0, arena.clientHeight - S);
+      need = Math.min(level + 1, 5);
+      found = 0;
+      for (let k = 0; spots.length < total; k++) {
+        const p = { x: rand(0, w), y: rand(0, ht) };
+        if (k > 300 || spots.every(q => Math.hypot(q.x - p.x, q.y - p.y) > S * 1.5)) spots.push(p);
+      }
+      dots.forEach(d => d.el.remove());
+      dots = spots.map((p, i) => {
+        const a = rand(0, Math.PI * 2);
+        const d = { ...p, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, turn: 0, hot: i < need, el: h('button', { class: 'dot', type: 'button', 'data-i': i, 'aria-label': `Dot ${i + 1}` }) };
+        draw(d);
+        return d;
+      });
+      arena.append(...dots.map(d => d.el));
+      arena.classList.add('locked');
+      count.textContent = `Level ${level} · watch ${need}`;
+      sc.after(450, () => dots.forEach(d => d.el.classList.toggle('lit', d.hot)));
+      sc.after(2100, () => {
+        dots.forEach(d => d.el.classList.remove('lit'));
+        count.textContent = `Level ${level} · track`;
+      });
+      sc.after(2500, () => {
+        moving = true;
+        last = performance.now();
+        if (noise) flicker(dots.map(d => d.el), sc, 2, 4700);
+        step();
+      });
+      sc.after(7500, () => {
+        moving = false;
+        open = true;
+        arena.classList.remove('locked');
+        count.textContent = `Level ${level} · pick ${need}`;
+      });
+    };
+    const pick = el => {
+      if (!open || el.classList.contains('hit')) return;
+      if (!dots[+el.dataset.i].hot) {
+        open = false;
+        arena.classList.add('locked');
+        el.classList.add('wrong');
+        dots.forEach(d => { if (d.hot) d.el.classList.add('lit'); });
+        sc.after(1300, () => done(level - 1, `Lost a target at level ${level}`));
+        return;
+      }
+      el.classList.add('hit');
+      if (++found < need) return;
+      open = false;
+      level++;
+      sc.after(600, round);
+    };
+    sc.on(arena, 'pointerdown', e => {
+      const el = e.target.closest('.dot');
+      if (el) { e.preventDefault(); pick(el); }
+    });
+    sc.on(arena, 'click', e => {
+      const el = e.target.closest('.dot');
+      if (el && e.detail === 0) pick(el);
+    });
+    round();
+  }
+
+  function nback(stage, sc, done) {
+    const SET = 'BCDFGHJKLMNPQRSTVZ';
+    let n = 1;
+    let live = false;
+    let hot = false;
+    let pressed = false;
+    let errors = 0;
+    const glyph = h('div', { class: 'word glyph' });
+    const count = h('div', { class: 'label corner' });
+    const field = h('div', { class: 'field' }, glyph, count);
+    stage.replaceChildren(field);
+
+    const block = async () => {
+      const len = 14 + n;
+      const plan = Array(n).fill(false).concat(shuffle(Array.from({ length: 14 }, (_, i) => i < 5)));
+      const seq = [];
+      errors = 0;
+      glyph.dataset.kind = '';
+      glyph.textContent = `${n}-back`;
+      count.textContent = 'Get ready';
+      await sc.wait(1600);
+      for (let i = 0; i < len; i++) {
+        let c = seq[i - n];
+        if (!plan[i]) {
+          do { c = SET[Math.floor(Math.random() * SET.length)]; } while (c === seq[i - n] || c === seq[i - 1]);
+        }
+        seq.push(c);
+        hot = plan[i];
+        pressed = false;
+        glyph.dataset.kind = '';
+        glyph.textContent = c;
+        count.textContent = `${n}-back · ${i + 1} / ${len}`;
+        live = true;
+        await sc.wait(1400);
+        live = false;
+        if (hot && !pressed) errors++;
+        glyph.textContent = '';
+        await sc.wait(300);
+      }
+      if (errors > 2) return done(n - 1, `Stopped at ${n}-back · ${plural(errors, 'error')}`);
+      n++;
+      block();
+    };
+    const press = () => {
+      if (!live || pressed) return;
+      pressed = true;
+      if (!hot) errors++;
+      glyph.dataset.kind = hot ? 'ok' : 'bad';
+    };
+    sc.on(field, 'pointerdown', e => { e.preventDefault(); press(); });
+    sc.on(document, 'keydown', e => { if (isPress(e)) { e.preventDefault(); press(); } });
+    block();
+  }
+
   const TESTS = [
     { id: 'reaction', name: 'Reaction', unit: 'ms', lower: true, rule: 'Press the moment the field lights. Five trials.', run: reaction },
     { id: 'inhibit', name: 'Go / No-Go', unit: 'ms', lower: true, rule: 'Press for the disc. Hold for the square.', run: inhibit },
     { id: 'choice', name: 'Choice', unit: 'ms', lower: true, rule: 'Follow the arrow. Arrow keys or tap that side.', run: choice },
     { id: 'stroop', name: 'Stroop', unit: 'ms', lower: true, rule: 'Name the ink, not the word. Keys R G B Y.', run: stroop },
+    { id: 'flanker', name: 'Flanker', unit: 'ms', lower: true, rule: 'Answer the centre arrow. Ignore the rest.', run: flanker },
     { id: 'aim', name: 'Aim', unit: 'ms', lower: true, rule: 'Hit twenty targets. Mean time per target.', run: aim },
     { id: 'timing', name: 'Timing', unit: 'ms', lower: true, rule: 'Press as the dot crosses the line. Mean error.', run: timing },
-    { id: 'sequence', name: 'Sequence', unit: 'steps', lower: false, rule: 'Repeat the pattern. It grows by one.', run: sequence },
-    { id: 'digits', name: 'Digits', unit: 'digits', lower: false, rule: 'Read the number. Type it back.', run: digits },
-    { id: 'grid', name: 'Grid', unit: 'levels', lower: false, rule: 'Recall the lit tiles. Three lives.', run: grid },
-    { id: 'order', name: 'Order', unit: 'numbers', lower: false, rule: 'Tap the numbers in order. They hide after the first.', run: order }
+    { id: 'track', name: 'Track', unit: 'levels', lower: false, rule: 'Follow the marked dots through the crowd, then pick them.', noise: 'Noise: dots flash at random while they move.', run: track },
+    { id: 'sequence', name: 'Sequence', unit: 'steps', lower: false, rule: 'Repeat the pattern. It grows by one.', noise: 'Noise: red decoys flash during the pattern.', run: sequence },
+    { id: 'digits', name: 'Digits', unit: 'digits', lower: false, rule: 'Read the number. Type it back.', noise: 'Noise: stray numbers flood the screen while you read and hold.', run: digits },
+    { id: 'grid', name: 'Grid', unit: 'levels', lower: false, rule: 'Recall the lit tiles. Three lives.', noise: 'Noise: red decoys flicker over and after the pattern.', run: grid },
+    { id: 'order', name: 'Order', unit: 'numbers', lower: false, rule: 'Tap the numbers in order. They hide after the first.', run: order },
+    { id: 'nback', name: 'N-Back', unit: 'levels', lower: false, rule: 'Press when the letter matches the one N steps back. N grows.', run: nback }
   ];
+
+  const IDS = TESTS.flatMap(t => (t.noise ? [t.id, t.id + '-noise'] : [t.id]));
 
   const fmt = (t, v) => (v == null ? '—' : t.unit === 'ms' ? String(Math.round(v)) : Number.isInteger(v) ? String(v) : v.toFixed(1));
   const unitOf = (t, v) => (t.unit === 'ms' || v !== 1 ? t.unit : t.unit.slice(0, -1));
@@ -710,9 +954,9 @@
   function exportRecords() {
     const d = store.all();
     const records = {};
-    for (const t of TESTS) {
-      const a = clean(d[t.id]);
-      if (a.length) records[t.id] = a;
+    for (const id of IDS) {
+      const a = clean(d[id]);
+      if (a.length) records[id] = a;
     }
     const now = new Date();
     const body = JSON.stringify({ app: 'reaction-time', version: 1, exported: now.toISOString(), records }, null, 2);
@@ -733,7 +977,7 @@
         h('span', { class: 'rule', text: t.rule }),
         h('span', { class: 'bestcol' },
           h('b', { text: fmt(t, s.best) }),
-          h('small', { text: s.n ? unitOf(t, s.best) : 'no record' })));
+          h('small', { text: (s.n ? unitOf(t, s.best) : 'no record') + (t.noise && store.runs(t.id + '-noise').length ? ` · noise ${fmt(t, stats({ ...t, id: t.id + '-noise' }).best)}` : '') })));
     });
     seen = true;
     let armed = false;
@@ -766,7 +1010,7 @@
       try {
         const d = f.size > 2e6 ? null : JSON.parse(await f.text());
         const src = d && d.records && typeof d.records === 'object' ? d.records : d;
-        if (src && typeof src === 'object' && TESTS.some(t => Array.isArray(src[t.id]))) {
+        if (src && typeof src === 'object' && IDS.some(id => Array.isArray(src[id]))) {
           const n = store.merge(src);
           msg = n < 0 ? 'Could not save in this browser' : n ? `Imported ${plural(n, 'run')}` : 'Nothing new to import';
         }
@@ -780,15 +1024,28 @@
     return h('section', { class: 'home' },
       h('div', { class: 'head' },
         h('h1', null, 'Reaction ', h('em', { text: 'Time' })),
-        h('p', { class: 'label', text: 'Ten measures of speed, timing and memory' })),
+        h('p', { class: 'label', text: 'Thirteen measures of speed, focus and memory' })),
       h('div', { class: 'index' }, rows),
       h('div', { class: 'foot' },
         h('span', { class: 'label' + (note ? ' note' : ''), role: 'status', text: note || 'Records stay in this browser' }),
         h('div', { class: 'acts' }, has && save, load, has && erase, file)));
   }
 
-  function testView(t) {
-    const idx = TESTS.indexOf(t);
+  function testView(base) {
+    const eff = () => (base.noise && noisy ? { ...base, id: base.id + '-noise' } : base);
+    let t = eff();
+    const knob = () => base.noise && h('button', {
+      class: 'link label knob', type: 'button', 'aria-pressed': String(noisy), text: `Noise ${noisy ? 'on' : 'off'}`,
+      onclick: e => {
+        noisy = !noisy;
+        try { if (noisy) localStorage.setItem(NOISE, '1'); else localStorage.removeItem(NOISE); } catch (err) {}
+        t = eff();
+        e.currentTarget.textContent = `Noise ${noisy ? 'on' : 'off'}`;
+        e.currentTarget.setAttribute('aria-pressed', String(noisy));
+        paint();
+      }
+    });
+    const idx = TESTS.indexOf(base);
     const prev = TESTS[(idx + TESTS.length - 1) % TESTS.length];
     const next = TESTS[(idx + 1) % TESTS.length];
     const meta = h('aside', { class: 'meta' });
@@ -801,6 +1058,7 @@
         h('div', { class: 'no', text: `${pad(idx + 1)} / ${pad(TESTS.length)}` }),
         h('h1', { text: t.name }),
         h('p', { class: 'rule', text: t.rule }),
+        t !== base && h('div', { class: 'label tag', text: 'Noise records' }),
         h('dl', { class: 'figures' }, fig('Best', fmt(t, s.best)), fig('Mean', fmt(t, s.mean)), fig('Runs', s.n)),
         spark(t, s.list.slice(-24)),
         h('nav', { class: 'pager label', 'aria-label': 'Adjacent tests' },
@@ -822,10 +1080,11 @@
       const note = !valid ? 'No score' : !before.n ? 'First record' : record ? 'New best' : `Best ${fmt(t, before.best)} ${unitOf(t, before.best)}`;
       const again = h('button', { class: 'btn', type: 'button', text: 'Again', onclick: start });
       stage.replaceChildren(h('div', { class: 'panel' + (record ? ' record' : '') },
-        h('div', { class: 'label', text: note }),
+        h('div', { class: 'label', text: (t !== base ? 'Noise · ' : '') + note }),
         h('div', { class: 'score' }, h('b', { text: valid ? fmt(t, score) : '—' }), valid && h('span', { text: unitOf(t, score) })),
         h('p', { class: 'detail', text: detail || '' }),
-        again));
+        again,
+        knob()));
       paint();
       sc.after(500, () => again.focus({ preventScroll: true }));
     };
@@ -834,7 +1093,7 @@
       if (current) current.end();
       const sc = current = scope();
       document.body.classList.add('running');
-      t.run(stage, sc, finish);
+      t.run(stage, sc, finish, t !== base);
     }
 
     const btn = h('button', { class: 'btn start', type: 'button', text: 'Start', onclick: start });
@@ -844,7 +1103,9 @@
         h('h2', { text: t.name }),
         h('p', { text: t.rule })),
       btn,
-      h('div', { class: 'label keyhint', text: 'Space' })));
+      h('div', { class: 'label keyhint', text: 'Space' }),
+      knob(),
+      t.noise && h('p', { class: 'detail', text: t.noise })));
     setTimeout(() => { if (btn.isConnected) btn.focus({ preventScroll: true }); }, 0);
     paint();
 

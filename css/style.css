@@ -187,6 +187,37 @@ main>*{animation:fade .5s var(--ease) both}
 .board.order .cell.hit{color:var(--on)}
 .board.order.masked .cell{color:transparent}
 
+.knob{padding:10px 12px}
+.knob::before{content:'';display:inline-block;width:7px;height:7px;margin-right:8px;border-radius:50%;border:1.5px solid currentColor}
+.knob[aria-pressed=true]{color:var(--stop)}
+.knob[aria-pressed=true]::before{background:currentColor}
+.tag{color:var(--stop)}
+.storm{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.storm span{position:absolute;font-family:var(--mono);line-height:1;color:var(--dim);opacity:.8;transform:rotate(var(--r));animation:pop .18s ease-out}
+.loud .storm span{color:var(--ink);opacity:1}
+.digits{position:relative;z-index:1}
+.decoy:not(.lit){background:color-mix(in srgb,var(--stop) 50%,var(--cell));border-color:var(--stop);transition-duration:.05s}
+
+.flank{display:flex;gap:clamp(4px,1.6cqw,14px)}
+.flank[hidden]{display:none}
+.flank i{width:min(15cqw,92px);aspect-ratio:1;background:var(--ink);clip-path:polygon(32% 8%,74% 50%,32% 92%,26% 86%,62% 50%,26% 14%)}
+.flank i.l{transform:scaleX(-1)}
+
+.field.mot{display:block;touch-action:none}
+.dot{position:absolute;left:0;top:0;width:46px;height:46px;padding:0;border:1.5px solid color-mix(in srgb,var(--ink) 35%,transparent);border-radius:50%;background:var(--cell);cursor:pointer;will-change:transform;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:background .18s,border-color .18s}
+.dot:focus-visible{border-radius:50%}
+.mot.locked .dot{cursor:default}
+.dot.lit{background:var(--ink);border-color:var(--ink)}
+.dot.hit{background:var(--go);border-color:var(--go)}
+.dot.wrong{background:color-mix(in srgb,var(--stop) 40%,var(--cell));border-color:var(--stop)}
+
+.glyph[data-kind=ok]{color:var(--acc)}
+.glyph[data-kind=bad]{color:var(--stop)}
+@media (min-width:861px){
+.row .bestcol{min-width:132px}
+}
+
+@keyframes pop{from{opacity:0;transform:rotate(var(--r)) scale(.6)}}
 @keyframes fade{from{opacity:0}}
 @keyframes rise{from{opacity:0;transform:translateY(12px)}}
 @keyframes ping{from{box-shadow:inset 0 0 0 1.5px var(--acc),0 0 0 0 color-mix(in srgb,var(--acc) 40%,transparent)}to{box-shadow:inset 0 0 0 1.5px var(--acc),0 0 0 22px transparent}}
